@@ -41,41 +41,6 @@ section h2 {
   margin-bottom: 14px;
 }
 
-.upload-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 16px;
-  margin-bottom: 12px;
-}
-
-.upload-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.upload-item label {
-  min-width: 160px;
-  font-size: 0.88rem;
-  color: #555;
-}
-
-.upload-item input[type="file"] {
-  font-size: 0.82rem;
-}
-
-.upload-tip {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.tip-text {
-  font-size: 0.82rem;
-  color: #888;
-}
-
 .btn {
   display: inline-block;
   padding: 8px 18px;
@@ -175,22 +140,6 @@ section h2 {
   border: 1px solid #ffcdd2;
 }
 
-.upload-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 10px 0;
-  color: #999;
-  font-size: 0.85rem;
-}
-
-.upload-divider::before,
-.upload-divider::after {
-  content: '';
-  flex: 1;
-  border-bottom: 1px solid #e0e0e0;
-}
-
 .status-msg.info {
   display: block;
   background: #e3f2fd;
@@ -236,12 +185,12 @@ section h2 {
 }
 
 .criteria-info-btn {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 20px;
   height: 20px;
+  border: none;
   border-radius: 50%;
   background: #e3f2fd;
   color: #1565c0;
@@ -252,12 +201,15 @@ section h2 {
   user-select: none;
 }
 
-.criteria-info-btn::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 6px);
-  transform: translateX(-50%);
+.criteria-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(760px, calc(100% - 16px));
+  overflow: auto;
+  overflow-wrap: anywhere;
   background: #333;
   color: #fff;
   padding: 8px 12px;
@@ -266,20 +218,11 @@ section h2 {
   font-weight: 400;
   white-space: pre-wrap;
   line-height: 1.5;
-  z-index: 200;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.15s;
-  max-width: 760px;
-  min-width: 580px;
   box-shadow: 0 2px 10px rgba(0,0,0,0.2);
 }
 
-.criteria-info-btn:hover::after {
-  opacity: 1;
-}
-
-.criteria-info-btn:hover {
+.criteria-info-btn:hover,
+.criteria-info-btn:focus-visible {
   background: #bbdefb;
 }
 
@@ -347,15 +290,9 @@ section h2 {
 
 /* Responsive */
 @media (max-width: 700px) {
-  .upload-grid,
   .form-grid,
   #results-container {
     grid-template-columns: 1fr;
-  }
-
-  .upload-item {
-    flex-direction: column;
-    align-items: flex-start;
   }
 
   #results-final {

@@ -8,14 +8,11 @@ const appState = {
 document.addEventListener('DOMContentLoaded', () => {
   loadSavedData();
   bindEvents();
-  if (location.protocol !== 'file:') {
-    setTimeout(() => handleLoadFromFolder(true), 300);
-  }
+  handleLoadFromFolder();
 });
 
 function bindEvents() {
-  document.getElementById('btn-load-folder').addEventListener('click', handleLoadFromFolder);
-  document.getElementById('btn-load-all').addEventListener('click', handleLoadAll);
+  bindCriteriaTooltip();
 
   document.getElementById('input-student-fio').addEventListener('input', onUserDataChange);
   document.getElementById('input-supervisor-fio').addEventListener('input', onUserDataChange);
@@ -36,11 +33,6 @@ function loadSavedData() {
     document.getElementById('input-date-end').value = saved.userData.dateEnd || '';
     document.getElementById('input-semester').value = saved.userData.semester || 1;
     document.getElementById('input-study-year').value = saved.userData.studyYear || 1;
-  }
-  if (saved.scoreItems) {
-    appState.scoreItems = saved.scoreItems;
-    renderScores();
-    recalculateAll();
   }
 }
 
@@ -75,7 +67,7 @@ const TEMPLATE_NAMES = {
   config: 'config.json'
 };
 
-async function processLoadedFiles(files, restoreSaved = true) {
+async function processLoadedFiles(files) {
   const configText = await files['config'].text();
   const userConfig = JSON.parse(configText);
   if (userConfig.semesters) {
@@ -88,7 +80,7 @@ async function processLoadedFiles(files, restoreSaved = true) {
   appState.zips.eval = evalData.zip;
   appState.loaded.eval = true;
 
-  const saved = restoreSaved ? Storage.load() : null;
+  const saved = Storage.load();
   for (const item of appState.scoreItems) {
     item.values = {};
     for (const sk of item.scoreKeys) {
@@ -113,13 +105,11 @@ async function processLoadedFiles(files, restoreSaved = true) {
   Storage.save({ scoreItems: appState.scoreItems, scoreValues: getAllScoreValues() });
 }
 
-async function handleLoadFromFolder(fresh = false) {
+async function handleLoadFromFolder() {
   if (location.protocol === 'file:') {
-    setStatus('upload-status', 'Автозагрузка не работает при file:// протоколе. Запустите сервер или используйте ручную загрузку.', 'error');
+    setStatus('template-status', 'Чтобы шаблоны загрузились, откройте страницу через локальный HTTP-сервер или GitHub Pages.', 'error');
     return;
   }
-
-  setStatus('upload-status', 'Загрузка шаблонов из папки templates/...', 'info');
 
   try {
     const files = {};
@@ -131,40 +121,11 @@ async function handleLoadFromFolder(fresh = false) {
       const blob = await resp.blob();
       files[key] = new File([blob], filename);
     }
-    await processLoadedFiles(files, !fresh);
-    setStatus('upload-status', 'Шаблоны загружены из папки templates/.', 'success');
-  } catch (e) {
-    setStatus('upload-status', 'Ошибка загрузки из папки: ' + e.message + '. Используйте ручную загрузку.', 'error');
-  }
-}
-
-async function handleLoadAll() {
-  const fileIds = ['file-eval', 'file-comp', 'file-review', 'file-task', 'file-plan', 'file-config'];
-  const files = {};
-  let allSelected = true;
-
-  for (const fid of fileIds) {
-    const input = document.getElementById(fid);
-    if (input.files && input.files[0]) {
-      const label = fid.replace('file-', '');
-      files[label] = input.files[0];
-    } else {
-      allSelected = false;
-    }
-  }
-
-  if (!allSelected) {
-    setStatus('upload-status', 'Выберите все 6 файлов (5 .docx + config.json)', 'error');
-    return;
-  }
-
-  setStatus('upload-status', 'Загрузка шаблонов...', 'info');
-
-  try {
     await processLoadedFiles(files);
-    setStatus('upload-status', 'Все шаблоны загружены. Можно вводить баллы.', 'success');
+    setStatus('template-status', '');
+    document.getElementById('btn-generate').disabled = false;
   } catch (e) {
-    setStatus('upload-status', 'Ошибка: ' + e.message, 'error');
+    setStatus('template-status', 'Не удалось загрузить шаблоны: ' + e.message, 'error');
     console.error(e);
   }
 }
@@ -179,12 +140,93 @@ function getAllScoreValues() {
   return vals;
 }
 
+function bindCriteriaTooltip() {
+  const container = document.getElementById('scores-container');
+  const tooltip = document.getElementById('criteria-tooltip');
+  let trigger = null;
+  let hideTimer;
+
+  function hide() {
+    clearTimeout(hideTimer);
+    if (trigger) trigger.removeAttribute('aria-describedby');
+    trigger = null;
+    tooltip.hidden = true;
+  }
+
+  function position() {
+    if (!trigger) return;
+    const edge = 8;
+    const gap = 4;
+    const rect = trigger.getBoundingClientRect();
+    const { clientWidth: width, clientHeight: height } = document.documentElement;
+    if (rect.bottom <= 0 || rect.top >= height) {
+      hide();
+      return;
+    }
+
+    const above = Math.max(0, rect.top - gap - edge);
+    const below = Math.max(0, height - rect.bottom - gap - edge);
+    const fitsAbove = tooltip.scrollHeight <= above;
+    const placeAbove = fitsAbove || above >= below;
+    tooltip.style.maxHeight = (placeAbove ? above : below) + 'px';
+    const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+    tooltip.style.left = Math.max(edge, Math.min(left, width - tooltip.offsetWidth - edge)) + 'px';
+    tooltip.style.top = (placeAbove
+      ? rect.top - gap - tooltip.offsetHeight
+      : rect.bottom + gap) + 'px';
+  }
+
+  function show(button) {
+    clearTimeout(hideTimer);
+    if (trigger === button) return;
+    hide();
+    trigger = button;
+    tooltip.textContent = button.dataset.tooltip;
+    tooltip.hidden = false;
+    tooltip.scrollTop = 0;
+    button.setAttribute('aria-describedby', tooltip.id);
+    position();
+  }
+
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (trigger && document.activeElement !== trigger && !tooltip.matches(':hover')) hide();
+    }, 150);
+  }
+
+  for (const event of ['mouseover', 'focusin', 'click']) {
+    container.addEventListener(event, (e) => {
+      const button = e.target.closest('.criteria-info-btn');
+      if (button) show(button);
+    });
+  }
+  container.addEventListener('mouseout', (e) => {
+    if (trigger && e.target === trigger && !trigger.contains(e.relatedTarget)) scheduleHide();
+  });
+  container.addEventListener('focusout', (e) => {
+    if (e.target === trigger && !trigger.matches(':hover')) scheduleHide();
+  });
+  tooltip.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+  tooltip.addEventListener('mouseleave', scheduleHide);
+  document.addEventListener('keydown', (e) => {
+    if (!trigger) return;
+    if (e.key === 'Escape') hide();
+    if (document.activeElement === trigger && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      tooltip.scrollTop += e.key === 'ArrowDown' ? 32 : -32;
+    }
+  });
+  window.addEventListener('scroll', position, { passive: true });
+  window.addEventListener('resize', position);
+}
+
 function renderScores() {
   const container = document.getElementById('scores-container');
   container.innerHTML = '';
 
   if (!appState.scoreItems.length) {
-    container.innerHTML = '<p class="placeholder-msg">Загрузите шаблон оценочного листа, чтобы появились поля для баллов.</p>';
+    container.innerHTML = '<p class="placeholder-msg">В оценочном листе нет полей для баллов.</p>';
     document.getElementById('section-scores-note').textContent = '';
     return;
   }
@@ -223,8 +265,10 @@ function renderScores() {
         row.appendChild(label);
 
         if (item.criteriaText) {
-          const infoBtn = document.createElement('span');
+          const infoBtn = document.createElement('button');
+          infoBtn.type = 'button';
           infoBtn.className = 'criteria-info-btn';
+          infoBtn.setAttribute('aria-label', 'Критерии оценки: ' + item.label);
           infoBtn.textContent = '?';
           infoBtn.dataset.tooltip = item.criteriaText
             .replace(/(\d+:)/g, '\n$1').trim()
@@ -376,8 +420,8 @@ function formatDate(dateStr) {
 }
 
 async function handleGenerate() {
-  if (!appState.loaded.eval) {
-    setStatus('generate-status', 'Сначала загрузите шаблоны.', 'error');
+  if (!Object.values(appState.loaded).every(Boolean)) {
+    setStatus('generate-status', 'Шаблоны ещё не готовы. Проверьте раздел «Баллы».', 'error');
     return;
   }
 

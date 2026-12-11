@@ -14,48 +14,8 @@
       <h1>Редактор документов производственной практики</h1>
     </header>
 
-    <section id="section-upload">
-      <h2>1. Загрузка шаблонов</h2>
-      <div class="upload-tip">
-        <button id="btn-load-folder" class="btn btn-primary">Загрузить из папки templates</button>
-        <span class="tip-text">Автоматическая загрузка (если шаблоны есть на сервере)</span>
-      </div>
-      <div class="upload-divider"><span>или вручную:</span></div>
-      <div class="upload-grid">
-        <div class="upload-item">
-          <label>Оценочный лист:</label>
-          <input type="file" id="file-eval" accept=".docx">
-        </div>
-        <div class="upload-item">
-          <label>Лист компетенций:</label>
-          <input type="file" id="file-comp" accept=".docx">
-        </div>
-        <div class="upload-item">
-          <label>Отзыв:</label>
-          <input type="file" id="file-review" accept=".docx">
-        </div>
-        <div class="upload-item">
-          <label>Индивидуальное задание:</label>
-          <input type="file" id="file-task" accept=".docx">
-        </div>
-        <div class="upload-item">
-          <label>План-график:</label>
-          <input type="file" id="file-plan" accept=".docx">
-        </div>
-        <div class="upload-item">
-          <label>config.json:</label>
-          <input type="file" id="file-config" accept=".json">
-        </div>
-      </div>
-      <div class="upload-tip">
-        <button id="btn-load-all" class="btn btn-primary">Загрузить выбранные файлы</button>
-        <span class="tip-text">Выберите все 6 файлов выше, затем нажмите кнопку</span>
-      </div>
-      <div id="upload-status" class="status-msg"></div>
-    </section>
-
     <section id="section-data">
-      <h2>2. Данные магистранта</h2>
+      <h2>1. Данные магистранта</h2>
       <div class="form-grid">
         <div class="form-field">
           <label for="input-student-fio">ФИО магистранта:</label>
@@ -85,14 +45,13 @@
     </section>
 
     <section id="section-scores">
-      <h2>3. Баллы <span id="section-scores-note" class="note"></span></h2>
-      <div id="scores-container">
-        <p class="placeholder-msg">Загрузите шаблон оценочного листа, чтобы появились поля для баллов.</p>
-      </div>
+      <h2>2. Баллы <span id="section-scores-note" class="note"></span></h2>
+      <div id="template-status" class="status-msg info" role="status">Шаблоны загружаются автоматически…</div>
+      <div id="scores-container"></div>
     </section>
 
     <section id="section-results">
-      <h2>4. Результаты</h2>
+      <h2>3. Результаты</h2>
       <div id="results-container">
         <div id="results-stage">
           <h3>Этапы практики</h3>
@@ -110,10 +69,12 @@
     </section>
 
     <section id="section-generate">
-      <button id="btn-generate" class="btn btn-primary btn-large">Сформировать документы</button>
+      <button id="btn-generate" class="btn btn-primary btn-large" disabled>Сформировать документы</button>
       <div id="generate-status" class="status-msg"></div>
     </section>
   </div>
+
+  <div id="criteria-tooltip" class="criteria-tooltip" role="tooltip" hidden></div>
 
   <script src="js/config.js"></script>
   <script src="js/storage.js"></script>
