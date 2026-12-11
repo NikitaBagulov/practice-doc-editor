@@ -21,7 +21,15 @@ function bindEvents() {
   document.getElementById('input-semester').addEventListener('input', onUserDataChange);
   document.getElementById('input-study-year').addEventListener('input', onUserDataChange);
 
-  document.getElementById('btn-generate').addEventListener('click', handleGenerate);
+  document.getElementById('btn-generate').addEventListener('click', () => handleGenerate());
+  document.getElementById('btn-preview').addEventListener('click', () => {
+    handleGenerate(document.getElementById('preview-document').value);
+  });
+  document.getElementById('btn-close-preview').addEventListener('click', () => {
+    document.getElementById('preview-panel').hidden = true;
+    document.getElementById('preview-content').replaceChildren();
+    document.getElementById('btn-preview').focus();
+  });
 }
 
 function loadSavedData() {
@@ -124,6 +132,7 @@ async function handleLoadFromFolder() {
     await processLoadedFiles(files);
     setStatus('template-status', '');
     document.getElementById('btn-generate').disabled = false;
+    document.getElementById('btn-preview').disabled = false;
   } catch (e) {
     setStatus('template-status', 'Не удалось загрузить шаблоны: ' + e.message, 'error');
     console.error(e);
@@ -418,7 +427,7 @@ function formatDate(dateStr) {
   return month ? '«' + d + '» ' + month + ' ' + y + ' г.' : dateStr;
 }
 
-async function handleGenerate() {
+async function handleGenerate(previewName) {
   if (!Object.values(appState.loaded).every(Boolean)) {
     setStatus('generate-status', 'Шаблоны ещё не готовы. Проверьте раздел «Баллы».', 'error');
     return;
@@ -430,9 +439,16 @@ async function handleGenerate() {
     return;
   }
 
-  setStatus('generate-status', 'Формирование документов...', 'info');
+  const previewButton = document.getElementById('btn-preview');
+  const generateButton = document.getElementById('btn-generate');
+  previewButton.disabled = true;
+  generateButton.disabled = true;
+  setStatus('generate-status', previewName ? 'Формирование предпросмотра...' : 'Формирование документов...', 'info');
 
   try {
+    if (previewName && !window.docx?.renderAsync) {
+      throw new Error('Библиотека предпросмотра не загрузилась. Обновите страницу.');
+    }
     const semester = userData.semester;
     const semConfig = PRACTICE_CONFIG.semesters[semester];
     if (!semConfig) throw new Error('Нет конфигурации для семестра ' + semester);
@@ -488,48 +504,42 @@ async function handleGenerate() {
       { name: 'plan', zip: appState.zips.plan, mapping: fullMapping, filename: 'План_график_заполнен.docx' }
     ];
 
-    // For eval and comp, we need base mapping + score replacements
-    const evalMapping = Object.assign({}, baseMapping);
-    const compMappingDoc = Object.assign({}, baseMapping);
-
-    // Process eval scores
-    const evalZip = await DocxBuilder.generateDoc(appState.zips.eval, evalMapping);
-    // Fill score cells for eval template
-    const evalXmlText = await evalZip.file('word/document.xml').async('string');
-    const evalXmlDoc = new DOMParser().parseFromString(evalXmlText, 'text/xml');
-    await fillScoreCellsInXml(evalXmlDoc, appState.scoreItems, 'Балл');
-    const serializer = new XMLSerializer();
-    const newEvalXml = serializer.serializeToString(evalXmlDoc);
-    evalZip.file('word/document.xml', newEvalXml);
-
-    const evalBlob = await evalZip.generateAsync({ type: 'blob' });
-    saveAs(evalBlob, 'Оценочный_лист_заполнен.docx');
-
-    // Process comp scores
-    const compZip = await DocxBuilder.generateDoc(appState.zips.comp, compMappingDoc);
-    const compXmlText = await compZip.file('word/document.xml').async('string');
-    const compXmlDoc = new DOMParser().parseFromString(compXmlText, 'text/xml');
-    fillScoreCellsByKey(compXmlDoc, appState.scoreItems);
-    DocxBuilder._replaceAllInDoc(compXmlDoc, compMapping);
-    const newCompXml = serializer.serializeToString(compXmlDoc);
-    compZip.file('word/document.xml', newCompXml);
-
-    const compBlob = await compZip.generateAsync({ type: 'blob' });
-    saveAs(compBlob, 'Лист_компетенций_заполнен.docx');
-
-    // Generate other docs
     for (const f of filesToGenerate) {
-      if (f.name === 'eval' || f.name === 'comp') continue;
-      const zip = await DocxBuilder.generateDoc(f.zip, f.mapping);
-      const blob = await zip.generateAsync({ type: 'blob' });
-      saveAs(blob, f.filename);
+      if (previewName && f.name !== previewName) continue;
+      const zip = await DocxBuilder.generateDoc(f.zip, f.mapping || baseMapping);
+      if (f.name === 'eval' || f.name === 'comp') {
+        const xml = await zip.file('word/document.xml').async('string');
+        const doc = new DOMParser().parseFromString(xml, 'text/xml');
+        if (f.name === 'eval') {
+          await fillScoreCellsInXml(doc, appState.scoreItems, 'Балл');
+        } else {
+          fillScoreCellsByKey(doc, appState.scoreItems);
+          DocxBuilder._replaceAllInDoc(doc, compMapping);
+        }
+        zip.file('word/document.xml', new XMLSerializer().serializeToString(doc));
+      }
+
+      if (previewName) {
+        const content = document.createElement('div');
+        const buffer = await zip.generateAsync({ type: 'arraybuffer' });
+        await window.docx.renderAsync(buffer, content, null, { useBase64URL: true });
+        document.getElementById('preview-content').replaceChildren(content);
+        document.getElementById('preview-panel').hidden = false;
+        document.getElementById('btn-close-preview').focus();
+      } else {
+        const blob = await zip.generateAsync({ type: 'blob' });
+        saveAs(blob, f.filename);
+      }
     }
 
-    setStatus('generate-status', 'Все документы сформированы и скачаны.', 'success');
+    setStatus('generate-status', previewName ? '' : 'Все документы сформированы и скачаны.', 'success');
 
   } catch (e) {
     setStatus('generate-status', 'Ошибка: ' + e.message, 'error');
     console.error(e);
+  } finally {
+    previewButton.disabled = false;
+    generateButton.disabled = false;
   }
 }
 

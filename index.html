@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/style.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.6/dist/docx-preview.min.js"></script>
 </head>
 <body>
   <div id="app">
@@ -70,7 +71,20 @@
 
     <section id="section-generate">
       <button id="btn-generate" class="btn btn-primary btn-large" disabled>Сформировать документы</button>
+      <label for="preview-document">Документ для предпросмотра:</label>
+      <select id="preview-document">
+        <option value="eval">Оценочный лист</option>
+        <option value="comp">Лист компетенций</option>
+        <option value="review">Отзыв</option>
+        <option value="task">Индивидуальное задание</option>
+        <option value="plan">План-график</option>
+      </select>
+      <button id="btn-preview" class="btn" disabled>Предпросмотр</button>
       <div id="generate-status" class="status-msg"></div>
+      <div id="preview-panel" hidden>
+        <button id="btn-close-preview" class="btn">Закрыть предпросмотр</button>
+        <div id="preview-content"></div>
+      </div>
     </section>
   </div>
 
@@ -81,6 +95,6 @@
   <script src="js/templateLoader.js"></script>
   <script src="js/calculator.js"></script>
   <script src="js/docxBuilder.js"></script>
-  <script src="js/app.js?v=0e8d63e"></script>
+  <script src="js/app.js?v=preview-1"></script>
 </body>
 </html>

@@ -435,3 +435,12 @@ section h2 {
     grid-column: 1;
   }
 }
+#preview-panel {
+  margin-top: 1rem;
+}
+
+#preview-content {
+  margin-top: 0.75rem;
+  overflow: auto;
+  max-height: 75vh;
+}
