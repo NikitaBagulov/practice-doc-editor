@@ -8,28 +8,20 @@ const appState = {
 document.addEventListener('DOMContentLoaded', () => {
   loadSavedData();
   bindEvents();
-  if (location.protocol !== 'file:') {
-    setTimeout(() => handleLoadFromFolder(), 300);
-  }
+  handleLoadFromFolder();
 });
 
 function bindEvents() {
-  document.getElementById('btn-load-folder').addEventListener('click', handleLoadFromFolder);
+  bindCriteriaTooltip();
 
   document.getElementById('input-student-fio').addEventListener('input', onUserDataChange);
   document.getElementById('input-supervisor-fio').addEventListener('input', onUserDataChange);
   document.getElementById('input-date-start').addEventListener('input', onUserDataChange);
   document.getElementById('input-date-end').addEventListener('input', onUserDataChange);
   document.getElementById('input-semester').addEventListener('input', onUserDataChange);
+  document.getElementById('input-study-year').addEventListener('input', onUserDataChange);
 
-  document.getElementById('btn-generate-all').addEventListener('click', handleGenerateAll);
-  document.querySelectorAll('[data-doc]').forEach(btn => {
-    btn.addEventListener('click', () => handleGenerateOne(btn.dataset.doc));
-  });
-  document.querySelectorAll('[data-preview]').forEach(btn => {
-    btn.addEventListener('click', () => handlePreview(btn.dataset.preview));
-  });
-  document.getElementById('btn-close-preview').addEventListener('click', closePreview);
+  document.getElementById('btn-generate').addEventListener('click', handleGenerate);
 }
 
 function loadSavedData() {
@@ -40,31 +32,23 @@ function loadSavedData() {
     document.getElementById('input-date-start').value = saved.userData.dateStart || '';
     document.getElementById('input-date-end').value = saved.userData.dateEnd || '';
     document.getElementById('input-semester').value = saved.userData.semester || 1;
-  }
-  if (saved.scoreItems) {
-    appState.scoreItems = saved.scoreItems;
-    renderScores();
-    recalculateAll();
+    document.getElementById('input-study-year').value = saved.userData.studyYear || 1;
   }
 }
 
 function onUserDataChange() {
   const userData = getUserData();
   Storage.save({ userData });
-  if (appState.scoreItems.length) {
-    recalculateAll();
-  }
 }
 
 function getUserData() {
-  const semester = parseInt(document.getElementById('input-semester').value) || 1;
   return {
     studentFio: document.getElementById('input-student-fio').value.trim(),
     supervisorFio: document.getElementById('input-supervisor-fio').value.trim(),
     dateStart: document.getElementById('input-date-start').value.trim(),
     dateEnd: document.getElementById('input-date-end').value.trim(),
-    semester: semester,
-    studyYear: semester <= 2 ? 1 : 2
+    semester: parseInt(document.getElementById('input-semester').value) || 1,
+    studyYear: parseInt(document.getElementById('input-study-year').value) || 1
   };
 }
 
@@ -83,7 +67,7 @@ const TEMPLATE_NAMES = {
   config: 'config.json'
 };
 
-async function processLoadedFiles(files, restoreSaved = true) {
+async function processLoadedFiles(files) {
   const configText = await files['config'].text();
   const userConfig = JSON.parse(configText);
   if (userConfig.semesters) {
@@ -96,15 +80,12 @@ async function processLoadedFiles(files, restoreSaved = true) {
   appState.zips.eval = evalData.zip;
   appState.loaded.eval = true;
 
-  const saved = restoreSaved ? Storage.load() : null;
+  const saved = Storage.load();
   for (const item of appState.scoreItems) {
     item.values = {};
-    item.scoreMaxes = item.scoreMaxes || item.scoreKeys.map(() => 2);
-    for (let i = 0; i < item.scoreKeys.length; i++) {
-      const sk = item.scoreKeys[i];
-      const max = item.scoreMaxes[i] !== undefined ? item.scoreMaxes[i] : 2;
+    for (const sk of item.scoreKeys) {
       const savedVal = saved && saved.scoreValues && saved.scoreValues[item.rowKey + '|' + sk];
-      item.values[sk] = clampScoreValue(savedVal !== undefined ? savedVal : 0, max);
+      item.values[sk] = savedVal !== undefined ? savedVal : 0;
     }
   }
 
@@ -124,13 +105,11 @@ async function processLoadedFiles(files, restoreSaved = true) {
   Storage.save({ scoreItems: appState.scoreItems, scoreValues: getAllScoreValues() });
 }
 
-async function handleLoadFromFolder(fresh = false) {
+async function handleLoadFromFolder() {
   if (location.protocol === 'file:') {
-    setStatus('upload-status', 'Автозагрузка не работает при file:// протоколе. Запустите сервер или используйте ручную загрузку.', 'error');
+    setStatus('template-status', 'Чтобы шаблоны загрузились, откройте страницу через локальный HTTP-сервер или GitHub Pages.', 'error');
     return;
   }
-
-  setStatus('upload-status', 'Загрузка шаблонов из папки templates/...', 'info');
 
   try {
     const files = {};
@@ -142,10 +121,12 @@ async function handleLoadFromFolder(fresh = false) {
       const blob = await resp.blob();
       files[key] = new File([blob], filename);
     }
-    await processLoadedFiles(files, !fresh);
-    setStatus('upload-status', 'Шаблоны загружены из папки templates/.', 'success');
+    await processLoadedFiles(files);
+    setStatus('template-status', '');
+    document.getElementById('btn-generate').disabled = false;
   } catch (e) {
-    setStatus('upload-status', 'Ошибка загрузки из папки: ' + e.message + '. Используйте ручную загрузку.', 'error');
+    setStatus('template-status', 'Не удалось загрузить шаблоны: ' + e.message, 'error');
+    console.error(e);
   }
 }
 
@@ -159,9 +140,85 @@ function getAllScoreValues() {
   return vals;
 }
 
-function clampScoreValue(value, max) {
-  const parsed = parseInt(value) || 0;
-  return Math.max(0, Math.min(parsed, max));
+function bindCriteriaTooltip() {
+  const container = document.getElementById('scores-container');
+  const tooltip = document.getElementById('criteria-tooltip');
+  let trigger = null;
+  let hideTimer;
+
+  function hide() {
+    clearTimeout(hideTimer);
+    if (trigger) trigger.removeAttribute('aria-describedby');
+    trigger = null;
+    tooltip.hidden = true;
+  }
+
+  function position() {
+    if (!trigger) return;
+    const edge = 8;
+    const gap = 4;
+    const rect = trigger.getBoundingClientRect();
+    const { clientWidth: width, clientHeight: height } = document.documentElement;
+    if (rect.bottom <= 0 || rect.top >= height) {
+      hide();
+      return;
+    }
+
+    const above = Math.max(0, rect.top - gap - edge);
+    const below = Math.max(0, height - rect.bottom - gap - edge);
+    const fitsAbove = tooltip.scrollHeight <= above;
+    const placeAbove = fitsAbove || above >= below;
+    tooltip.style.maxHeight = (placeAbove ? above : below) + 'px';
+    const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+    tooltip.style.left = Math.max(edge, Math.min(left, width - tooltip.offsetWidth - edge)) + 'px';
+    tooltip.style.top = (placeAbove
+      ? rect.top - gap - tooltip.offsetHeight
+      : rect.bottom + gap) + 'px';
+  }
+
+  function show(button) {
+    clearTimeout(hideTimer);
+    if (trigger === button) return;
+    hide();
+    trigger = button;
+    tooltip.textContent = button.dataset.tooltip;
+    tooltip.hidden = false;
+    tooltip.scrollTop = 0;
+    button.setAttribute('aria-describedby', tooltip.id);
+    position();
+  }
+
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (trigger && document.activeElement !== trigger && !tooltip.matches(':hover')) hide();
+    }, 150);
+  }
+
+  for (const event of ['mouseover', 'focusin', 'click']) {
+    container.addEventListener(event, (e) => {
+      const button = e.target.closest('.criteria-info-btn');
+      if (button) show(button);
+    });
+  }
+  container.addEventListener('mouseout', (e) => {
+    if (trigger && e.target === trigger && !trigger.contains(e.relatedTarget)) scheduleHide();
+  });
+  container.addEventListener('focusout', (e) => {
+    if (e.target === trigger && !trigger.matches(':hover')) scheduleHide();
+  });
+  tooltip.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+  tooltip.addEventListener('mouseleave', scheduleHide);
+  document.addEventListener('keydown', (e) => {
+    if (!trigger) return;
+    if (e.key === 'Escape') hide();
+    if (document.activeElement === trigger && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      tooltip.scrollTop += e.key === 'ArrowDown' ? 32 : -32;
+    }
+  });
+  window.addEventListener('scroll', position, { passive: true });
+  window.addEventListener('resize', position);
 }
 
 function renderScores() {
@@ -169,7 +226,7 @@ function renderScores() {
   container.innerHTML = '';
 
   if (!appState.scoreItems.length) {
-    container.innerHTML = '<p class="placeholder-msg">Загрузите шаблон оценочного листа, чтобы появились поля для баллов.</p>';
+    container.innerHTML = '<p class="placeholder-msg">В оценочном листе нет полей для баллов.</p>';
     document.getElementById('section-scores-note').textContent = '';
     return;
   }
@@ -208,8 +265,10 @@ function renderScores() {
         row.appendChild(label);
 
         if (item.criteriaText) {
-          const infoBtn = document.createElement('span');
+          const infoBtn = document.createElement('button');
+          infoBtn.type = 'button';
           infoBtn.className = 'criteria-info-btn';
+          infoBtn.setAttribute('aria-label', 'Критерии оценки: ' + item.label);
           infoBtn.textContent = '?';
           infoBtn.dataset.tooltip = item.criteriaText
             .replace(/(\d+:)/g, '\n$1').trim()
@@ -217,24 +276,20 @@ function renderScores() {
           row.appendChild(infoBtn);
         }
 
-        item.scoreMaxes = item.scoreMaxes || item.scoreKeys.map(() => 2);
-
-        for (let i = 0; i < item.scoreKeys.length; i++) {
-          const sk = item.scoreKeys[i];
-          const max = item.scoreMaxes[i] !== undefined ? item.scoreMaxes[i] : 2;
-          item.values[sk] = clampScoreValue(item.values[sk], max);
-
+        for (const sk of item.scoreKeys) {
           const input = document.createElement('input');
           input.type = 'number';
           input.min = 0;
-          input.max = max;
+          input.max = 2;
           input.value = item.values[sk] || 0;
           input.dataset.rowKey = item.rowKey;
           input.dataset.scoreKey = sk;
 
           input.addEventListener('input', () => {
-            item.values[sk] = clampScoreValue(input.value, max);
-            input.value = item.values[sk];
+            const val = parseInt(input.value) || 0;
+            if (val < 0) input.value = 0;
+            if (val > 2) input.value = 2;
+            item.values[sk] = parseInt(input.value) || 0;
             recalculateAll();
             Storage.save({ scoreItems: appState.scoreItems, scoreValues: getAllScoreValues() });
           });
@@ -262,13 +317,14 @@ function recalculateAll() {
   const stageResults = Calculator.computeStageResults(stageSums, thresholds);
 
   // 2. Competence totals
-  const compTotals = Calculator.computeCompetenceTotals(appState.compRows, appState.scoreItems);
+  const scoreByScoreKey = Calculator.buildScoreMapByScoreKey(appState.scoreItems);
+  const compTotals = Calculator.computeCompetenceTotals(appState.compRows, scoreByScoreKey);
   const compLevels = Calculator.computeCompetenceLevels(compTotals, String(semester), PRACTICE_CONFIG);
   const totalSum = Object.values(compTotals).reduce((a, b) => a + b, 0);
 
   // 3. Final result
   const rules = semConfig.final_rules || {};
-  const final = Calculator.computeFinalResult(stageResults, compLevels, semester, rules);
+  const final = Calculator.computeFinalResult(stageResults, compLevels, rules);
 
   renderResults(stageSums, stageResults, compTotals, compLevels, totalSum, final);
 }
@@ -346,42 +402,6 @@ function renderResults(stageSums, stageResults, compTotals, compLevels, totalSum
   item.appendChild(val);
 
   finalDiv.appendChild(item);
-
-  if (final === 'не зачтено') {
-    const reasons = [];
-
-    const failedStages = Object.entries(stageResults).filter(([, r]) => r !== 'зачтено').map(([s]) => stageNames[s]);
-    if (failedStages.length) {
-      reasons.push('не зачтено по этапам: ' + failedStages.join(', '));
-    }
-
-    if (sem === 1) {
-      const bad = Object.entries(compLevels).filter(([, l]) => l === 'не сформирована').map(([c]) => c);
-      if (bad.length >= 3) {
-        reasons.push('не сформированы компетенции (3 и более): ' + bad.join(', '));
-      }
-    } else if (sem === 2) {
-      const bad = Object.entries(compLevels).filter(([, l]) => l === 'не сформирована' || l === 'сформирована на базовом уровне 1').map(([c]) => c);
-      if (bad.length >= 3) {
-        reasons.push('не сформированы или базовый уровень 1 (3 и более): ' + bad.join(', '));
-      }
-    } else if (sem === 3) {
-      const bad = Object.entries(compLevels).filter(([, l]) => l !== 'сформирована').map(([c]) => c);
-      if (bad.length) {
-        reasons.push('не все компетенции сформированы: ' + bad.join(', '));
-      }
-    }
-
-    if (reasons.length) {
-      const reasonDiv = document.createElement('div');
-      reasonDiv.className = 'result-item result-reason';
-      const reasonLabel = document.createElement('span');
-      reasonLabel.className = 'result-label';
-      reasonLabel.textContent = 'Причина: ' + reasons.join('; ') + '.';
-      reasonDiv.appendChild(reasonLabel);
-      finalDiv.appendChild(reasonDiv);
-    }
-  }
 }
 
 const MONTHS_GENITIVE = {
@@ -399,270 +419,117 @@ function formatDate(dateStr) {
   return month ? '«' + d + '» ' + month + ' ' + y + ' г.' : dateStr;
 }
 
-function detectFioGender(parts) {
-  const patronymic = (parts[2] || '').toLowerCase();
-  if (patronymic.endsWith('вна') || patronymic.endsWith('чна')) return 'female';
-  if (patronymic.endsWith('ич')) return 'male';
-
-  const firstName = (parts[1] || '').toLowerCase();
-  return /[ая]$/.test(firstName) ? 'female' : 'male';
-}
-
-function replaceEnding(word, ending, replacement) {
-  return word.slice(0, word.length - ending.length) + replacement;
-}
-
-function declineLastName(word, gender, grammaticalCase) {
-  const lower = word.toLowerCase();
-  const isGenitive = grammaticalCase === 'genitive';
-
-  if (gender === 'female') {
-    if (/(ова|ева|ёва|ина|ына)$/.test(lower)) return word + 'ой';
-    if (lower.endsWith('ая')) return replaceEnding(word, 'ая', isGenitive ? 'ой' : 'ой');
-    if (lower.endsWith('яя')) return replaceEnding(word, 'яя', isGenitive ? 'ей' : 'ей');
-    if (lower.endsWith('а')) return replaceEnding(word, 'а', isGenitive ? 'ы' : 'е');
-    if (lower.endsWith('я')) return replaceEnding(word, 'я', isGenitive ? 'и' : 'е');
-    return word;
-  }
-
-  if (lower.endsWith('ский')) return replaceEnding(word, 'ский', isGenitive ? 'ского' : 'скому');
-  if (lower.endsWith('цкий')) return replaceEnding(word, 'цкий', isGenitive ? 'цкого' : 'цкому');
-  if (lower.endsWith('ой')) return replaceEnding(word, 'ой', isGenitive ? 'ого' : 'ому');
-  if (/(ов|ев|ёв|ин|ын)$/.test(lower)) return word + (isGenitive ? 'а' : 'у');
-  if (lower.endsWith('й') || lower.endsWith('ь')) return word.slice(0, -1) + (isGenitive ? 'я' : 'ю');
-  if (lower.endsWith('а')) return word.slice(0, -1) + (isGenitive ? 'ы' : 'е');
-  if (lower.endsWith('я')) return word.slice(0, -1) + (isGenitive ? 'и' : 'е');
-  if (/[бвгджзклмнпрстфхцчшщ]$/.test(lower)) return word + (isGenitive ? 'а' : 'у');
-  return word;
-}
-
-function declineFirstName(word, gender, grammaticalCase) {
-  const lower = word.toLowerCase();
-  const isGenitive = grammaticalCase === 'genitive';
-
-  if (lower.endsWith('й') || lower.endsWith('ь')) return word.slice(0, -1) + (isGenitive ? 'я' : 'ю');
-  if (lower.endsWith('а')) return word.slice(0, -1) + (isGenitive ? 'ы' : 'е');
-  if (lower.endsWith('я')) return word.slice(0, -1) + (isGenitive ? 'и' : 'е');
-  if (gender === 'male' && /[бвгджзклмнпрстфхцчшщ]$/.test(lower)) {
-    return word + (isGenitive ? 'а' : 'у');
-  }
-  return word;
-}
-
-function declinePatronymic(word, grammaticalCase) {
-  const lower = word.toLowerCase();
-  const isGenitive = grammaticalCase === 'genitive';
-
-  if (lower.endsWith('ич')) return word + (isGenitive ? 'а' : 'у');
-  if (lower.endsWith('на')) return word.slice(0, -1) + (isGenitive ? 'ы' : 'е');
-  return word;
-}
-
-function declineFullName(fio, grammaticalCase) {
-  const parts = fio.trim().split(/\s+/).filter(Boolean);
-  if (parts.length < 2) return fio;
-
-  const gender = detectFioGender(parts);
-  const declined = parts.slice();
-
-  declined[0] = declineLastName(parts[0], gender, grammaticalCase);
-  declined[1] = declineFirstName(parts[1], gender, grammaticalCase);
-  if (parts[2]) declined[2] = declinePatronymic(parts[2], grammaticalCase);
-
-  return declined.join(' ');
-}
-
-const DOCUMENTS_TO_GENERATE = [
-  { name: 'eval', filename: 'Оценочный_лист_заполнен.docx', label: 'Оценочный лист' },
-  { name: 'comp', filename: 'Лист_компетенций_заполнен.docx', label: 'Лист компетенций' },
-  { name: 'review', filename: 'Отзыв_заполнен.docx', label: 'Отзыв' },
-  { name: 'task', filename: 'Индивидуальное_задание_заполнено.docx', label: 'Индивидуальное задание' },
-  { name: 'plan', filename: 'План_график_заполнен.docx', label: 'План-график' }
-];
-
-function getDocumentConfig(name) {
-  return DOCUMENTS_TO_GENERATE.find(doc => doc.name === name);
-}
-
-function ensureCanGenerate() {
-  if (!appState.loaded.eval) {
-    throw new Error('Сначала загрузите шаблоны.');
+async function handleGenerate() {
+  if (!Object.values(appState.loaded).every(Boolean)) {
+    setStatus('generate-status', 'Шаблоны ещё не готовы. Проверьте раздел «Баллы».', 'error');
+    return;
   }
 
   const userData = getUserData();
   if (!userData.studentFio || !userData.supervisorFio) {
-    throw new Error('Заполните ФИО магистранта и руководителя.');
+    setStatus('generate-status', 'Заполните ФИО магистранта и руководителя.', 'error');
+    return;
   }
 
-  return userData;
-}
-
-function buildGenerationContext(userData) {
-  const semester = userData.semester;
-  const semConfig = PRACTICE_CONFIG.semesters[semester];
-  if (!semConfig) throw new Error('Нет конфигурации для семестра ' + semester);
-
-  const thresholds = semConfig.stage_thresholds || {};
-  const stageSums = Calculator.computeStageSums(appState.scoreItems);
-  const stageResults = Calculator.computeStageResults(stageSums, thresholds);
-  const compTotals = Calculator.computeCompetenceTotals(appState.compRows, appState.scoreItems);
-  const compLevels = Calculator.computeCompetenceLevels(compTotals, String(semester), PRACTICE_CONFIG);
-  const totalSum = Object.values(compTotals).reduce((a, b) => a + b, 0);
-  const final = Calculator.computeFinalResult(stageResults, compLevels, semester, semConfig.final_rules || {});
-
-  const baseMapping = {
-    '{{STUDENT_FIO}}': userData.studentFio,
-    '{{STUDENT_FIO_GENITIVE}}': declineFullName(userData.studentFio, 'genitive'),
-    '{{STUDENT_FIO_DATIVE}}': declineFullName(userData.studentFio, 'dative'),
-    '{{SUPERVISOR_FIO}}': userData.supervisorFio,
-    '{{SUPERVISOR_FIO_GENITIVE}}': declineFullName(userData.supervisorFio, 'genitive'),
-    '{{SUPERVISOR_FIO_DATIVE}}': declineFullName(userData.supervisorFio, 'dative'),
-    '{{DATE_START}}': formatDate(userData.dateStart),
-    '{{DATE_END}}': formatDate(userData.dateEnd),
-    '{{SEMESTER}}': String(userData.semester),
-    '{{STUDY_YEAR}}': String(userData.studyYear)
-  };
-
-  const stageMapping = {
-    '{{P_SUM}}': String(stageSums['P']),
-    '{{O_SUM}}': String(stageSums['O']),
-    '{{Z_SUM}}': String(stageSums['Z']),
-    '{{P_RESULT}}': stageResults['P'],
-    '{{O_RESULT}}': stageResults['O'],
-    '{{Z_RESULT}}': stageResults['Z'],
-    '{{TOTAL_SUM}}': String(totalSum),
-    '{{FINAL_RESULT}}': final
-  };
-
-  const compMapping = {};
-  for (const code of Object.keys(compTotals)) {
-    compMapping[codeToSumKey(code)] = String(compTotals[code]);
-    compMapping[codeToLevelKey(code)] = compLevels[code] || '—';
-  }
-
-  return {
-    baseMapping,
-    compMapping,
-    fullMapping: Object.assign({}, baseMapping, stageMapping, compMapping)
-  };
-}
-
-async function generateEvalZip(context) {
-  const zip = await DocxBuilder.generateDoc(appState.zips.eval, context.baseMapping);
-  const xmlText = await zip.file('word/document.xml').async('string');
-  const xmlDoc = new DOMParser().parseFromString(xmlText, 'text/xml');
-  await fillScoreCellsInXml(xmlDoc, appState.scoreItems, 'Балл');
-  zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
-  return zip;
-}
-
-async function generateCompZip(context) {
-  const zip = await DocxBuilder.generateDoc(appState.zips.comp, context.baseMapping);
-  const xmlText = await zip.file('word/document.xml').async('string');
-  const xmlDoc = new DOMParser().parseFromString(xmlText, 'text/xml');
-  fillScoreCellsByKey(xmlDoc, appState.compRows, appState.scoreItems);
-  DocxBuilder._replaceAllInDoc(xmlDoc, context.compMapping);
-  zip.file('word/document.xml', new XMLSerializer().serializeToString(xmlDoc));
-  return zip;
-}
-
-async function generateDocumentZip(name, context) {
-  if (name === 'eval') return generateEvalZip(context);
-  if (name === 'comp') return generateCompZip(context);
-  if (!appState.zips[name]) throw new Error('Шаблон не загружен: ' + name);
-  return DocxBuilder.generateDoc(appState.zips[name], context.fullMapping);
-}
-
-async function createGenerationContext() {
-  const userData = ensureCanGenerate();
-  return buildGenerationContext(userData);
-}
-
-async function handleGenerateOne(name) {
-  const doc = getDocumentConfig(name);
-  if (!doc) return;
-
-  setStatus('generate-status', 'Формирование документа: ' + doc.label + '...', 'info');
+  setStatus('generate-status', 'Формирование документов...', 'info');
 
   try {
-    const context = await createGenerationContext();
-    const zip = await generateDocumentZip(name, context);
-    const blob = await zip.generateAsync({ type: 'blob' });
-    saveAs(blob, doc.filename);
-    setStatus('generate-status', 'Документ сформирован: ' + doc.label + '.', 'success');
-  } catch (e) {
-    setStatus('generate-status', 'Ошибка: ' + e.message, 'error');
-    console.error(e);
-  }
-}
+    const semester = userData.semester;
+    const semConfig = PRACTICE_CONFIG.semesters[semester];
+    if (!semConfig) throw new Error('Нет конфигурации для семестра ' + semester);
 
-async function handleGenerateAll() {
-  setStatus('generate-status', 'Формирование архива документов...', 'info');
+    const thresholds = semConfig.stage_thresholds || {};
+    const scoreByScoreKey = Calculator.buildScoreMapByScoreKey(appState.scoreItems);
 
-  try {
-    const context = await createGenerationContext();
-    const bundle = new JSZip();
+    // Stage calculations
+    const stageSums = Calculator.computeStageSums(appState.scoreItems);
+    const stageResults = Calculator.computeStageResults(stageSums, thresholds);
+    const compTotals = Calculator.computeCompetenceTotals(appState.compRows, scoreByScoreKey);
+    const compLevels = Calculator.computeCompetenceLevels(compTotals, String(semester), PRACTICE_CONFIG);
+    const totalSum = Object.values(compTotals).reduce((a, b) => a + b, 0);
+    const final = Calculator.computeFinalResult(stageResults, compLevels, semConfig.final_rules || {});
 
-    for (const doc of DOCUMENTS_TO_GENERATE) {
-      const zip = await generateDocumentZip(doc.name, context);
-      const bytes = await zip.generateAsync({ type: 'uint8array' });
-      bundle.file(doc.filename, bytes);
+    // Base mapping for all docs
+    const baseMapping = {
+      '{{STUDENT_FIO}}': userData.studentFio,
+      '{{SUPERVISOR_FIO}}': userData.supervisorFio,
+      '{{DATE_START}}': formatDate(userData.dateStart),
+      '{{DATE_END}}': formatDate(userData.dateEnd),
+      '{{SEMESTER}}': String(userData.semester),
+      '{{STUDY_YEAR}}': String(userData.studyYear)
+    };
+
+    // Stage results mapping
+    const stageMapping = {
+      '{{P_SUM}}': String(stageSums['P']),
+      '{{O_SUM}}': String(stageSums['O']),
+      '{{Z_SUM}}': String(stageSums['Z']),
+      '{{P_RESULT}}': stageResults['P'],
+      '{{O_RESULT}}': stageResults['O'],
+      '{{Z_RESULT}}': stageResults['Z'],
+      '{{TOTAL_SUM}}': String(totalSum),
+      '{{FINAL_RESULT}}': final
+    };
+
+    // Competence mapping
+    const compMapping = {};
+    for (const code of Object.keys(compTotals)) {
+      compMapping[codeToSumKey(code)] = String(compTotals[code]);
+      compMapping[codeToLevelKey(code)] = compLevels[code] || '—';
     }
 
-    const blob = await bundle.generateAsync({ type: 'blob' });
-    saveAs(blob, 'Документы_практики.zip');
-    setStatus('generate-status', 'Архив со всеми документами сформирован.', 'success');
-  } catch (e) {
-    setStatus('generate-status', 'Ошибка: ' + e.message, 'error');
-    console.error(e);
-  }
-}
+    // Full mapping for review & base docs
+    const fullMapping = Object.assign({}, baseMapping, stageMapping, compMapping);
 
-function closePreview() {
-  document.getElementById('preview-panel').hidden = true;
-  document.getElementById('preview-content').innerHTML = '';
-}
+    // --- Generate each document ---
+    const filesToGenerate = [
+      { name: 'eval', zip: appState.zips.eval, mapping: null, filename: 'Оценочный_лист_заполнен.docx' },
+      { name: 'comp', zip: appState.zips.comp, mapping: null, filename: 'Лист_компетенций_заполнен.docx' },
+      { name: 'review', zip: appState.zips.review, mapping: fullMapping, filename: 'Отзыв_заполнен.docx' },
+      { name: 'task', zip: appState.zips.task, mapping: fullMapping, filename: 'Индивидуальное_задание_заполнено.docx' },
+      { name: 'plan', zip: appState.zips.plan, mapping: fullMapping, filename: 'План_график_заполнен.docx' }
+    ];
 
-async function handlePreview(name) {
-  const doc = getDocumentConfig(name);
-  if (!doc) return;
+    // For eval and comp, we need base mapping + score replacements
+    const evalMapping = Object.assign({}, baseMapping);
+    const compMappingDoc = Object.assign({}, baseMapping);
 
-  const panel = document.getElementById('preview-panel');
-  const title = document.getElementById('preview-title');
-  const content = document.getElementById('preview-content');
+    // Process eval scores
+    const evalZip = await DocxBuilder.generateDoc(appState.zips.eval, evalMapping);
+    // Fill score cells for eval template
+    const evalXmlText = await evalZip.file('word/document.xml').async('string');
+    const evalXmlDoc = new DOMParser().parseFromString(evalXmlText, 'text/xml');
+    await fillScoreCellsInXml(evalXmlDoc, appState.scoreItems, 'Балл');
+    const serializer = new XMLSerializer();
+    const newEvalXml = serializer.serializeToString(evalXmlDoc);
+    evalZip.file('word/document.xml', newEvalXml);
 
-  title.textContent = 'Предпросмотр: ' + doc.label;
-  panel.hidden = false;
-  content.innerHTML = '<div class="preview-message">Формирование предпросмотра...</div>';
-  setStatus('generate-status', 'Формирование предпросмотра: ' + doc.label + '...', 'info');
+    const evalBlob = await evalZip.generateAsync({ type: 'blob' });
+    saveAs(evalBlob, 'Оценочный_лист_заполнен.docx');
 
-  try {
-    if (!window.docx || !window.docx.renderAsync) {
-      throw new Error('Библиотека предпросмотра не загружена. Проверьте подключение к интернету и обновите страницу.');
+    // Process comp scores
+    const compZip = await DocxBuilder.generateDoc(appState.zips.comp, compMappingDoc);
+    const compXmlText = await compZip.file('word/document.xml').async('string');
+    const compXmlDoc = new DOMParser().parseFromString(compXmlText, 'text/xml');
+    fillScoreCellsByKey(compXmlDoc, appState.scoreItems);
+    DocxBuilder._replaceAllInDoc(compXmlDoc, compMapping);
+    const newCompXml = serializer.serializeToString(compXmlDoc);
+    compZip.file('word/document.xml', newCompXml);
+
+    const compBlob = await compZip.generateAsync({ type: 'blob' });
+    saveAs(compBlob, 'Лист_компетенций_заполнен.docx');
+
+    // Generate other docs
+    for (const f of filesToGenerate) {
+      if (f.name === 'eval' || f.name === 'comp') continue;
+      const zip = await DocxBuilder.generateDoc(f.zip, f.mapping);
+      const blob = await zip.generateAsync({ type: 'blob' });
+      saveAs(blob, f.filename);
     }
 
-    const context = await createGenerationContext();
-    const zip = await generateDocumentZip(name, context);
-    const arrayBuffer = await zip.generateAsync({ type: 'arraybuffer' });
+    setStatus('generate-status', 'Все документы сформированы и скачаны.', 'success');
 
-    content.innerHTML = '';
-    await window.docx.renderAsync(arrayBuffer, content, null, {
-      className: 'docx-preview-document',
-      inWrapper: true,
-      ignoreWidth: false,
-      ignoreHeight: false,
-      ignoreFonts: false,
-      breakPages: true,
-      renderHeaders: true,
-      renderFooters: true,
-      renderFootnotes: true,
-      renderEndnotes: true,
-      useBase64URL: true
-    });
-
-    setStatus('generate-status', 'Предпросмотр сформирован: ' + doc.label + '.', 'success');
   } catch (e) {
-    content.innerHTML = '<div class="preview-message">Ошибка предпросмотра: ' + e.message + '</div>';
     setStatus('generate-status', 'Ошибка: ' + e.message, 'error');
     console.error(e);
   }
@@ -710,48 +577,16 @@ async function fillScoreCellsInXml(xmlDoc, scoreItems, scoreHeader) {
   }
 }
 
-function replaceScorePlaceholdersInCell(cell, values) {
-  if (!values.length) return;
-
-  let valueIndex = 0;
-  const ps = cell.getElementsByTagNameNS(NS, 'p');
-
-  for (const p of Array.from(ps)) {
-    const fullText = DocxBuilder._getParagraphText(p);
-    if (!TemplateLoader.extractScoreKeys(fullText).length) continue;
-
-    const newText = fullText.replace(/\{\{SCORE(?:_\d+)?\}\}/g, () => {
-      const value = values[valueIndex] !== undefined ? values[valueIndex] : 0;
-      valueIndex++;
-      return String(value);
-    });
-
-    const runs = Array.from(p.getElementsByTagNameNS(NS, 'r'));
-    for (const r of runs) {
-      const ts = r.getElementsByTagNameNS(NS, 't');
-      for (const t of Array.from(ts)) {
-        t.textContent = '';
-      }
-    }
-
-    if (runs.length > 0) {
-      const firstT = runs[0].getElementsByTagNameNS(NS, 't');
-      if (firstT.length > 0) {
-        firstT[0].textContent = newText;
-      } else {
-        const tEl = p.ownerDocument.createElementNS(NS, 't');
-        tEl.textContent = newText;
-        runs[0].appendChild(tEl);
-      }
-    }
-  }
-}
-
-function fillScoreCellsByKey(xmlDoc, compRows, scoreItems) {
+function fillScoreCellsByKey(xmlDoc, scoreItems) {
   const tables = xmlDoc.getElementsByTagNameNS(NS, 'tbl');
   if (!tables.length) return;
 
-  let compRowIndex = 0;
+  const scoreKeyValues = {};
+  for (const item of scoreItems) {
+    for (const sk of item.scoreKeys) {
+      scoreKeyValues[sk] = String(item.values[sk] || 0);
+    }
+  }
 
   for (let ti = 0; ti < tables.length; ti++) {
     const rows = tables[ti].getElementsByTagNameNS(NS, 'tr');
@@ -762,23 +597,15 @@ function fillScoreCellsByKey(xmlDoc, compRows, scoreItems) {
         const cellText = TemplateLoader.getCellText(cell);
         const scoreKeys = TemplateLoader.extractScoreKeys(cellText);
         if (!scoreKeys.length) continue;
-
-        const compRow = compRows[compRowIndex];
-        if (!compRow) return;
-        compRowIndex++;
-
-        if (scoreKeys.some(sk => sk.includes('SUM') || sk.includes('LEVEL'))) continue;
-
-        const slotCount = Math.max(
-          compRow.scoreSlotCount || 0,
-          compRow.scoreKeys.length,
-          compRow.criteriaBlocks ? compRow.criteriaBlocks.length : 0,
-          compRow.rowKeys ? compRow.rowKeys.length : 0
-        );
-        const values = Array.from({ length: slotCount }, (_, index) => (
-          Calculator.findCompetenceScoreValue(compRow, index, scoreItems)
-        ));
-        replaceScorePlaceholdersInCell(cell, values);
+        const mapping = {};
+        for (const sk of scoreKeys) {
+          if (scoreKeyValues[sk] !== undefined) {
+            mapping[sk] = scoreKeyValues[sk];
+          }
+        }
+        if (Object.keys(mapping).length > 0) {
+          DocxBuilder._replaceInCell(cell, mapping);
+        }
       }
     }
   }
