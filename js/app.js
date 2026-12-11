@@ -25,11 +25,26 @@ function bindEvents() {
   document.getElementById('btn-preview').addEventListener('click', () => {
     handleGenerate(document.getElementById('preview-document').value);
   });
-  document.getElementById('btn-close-preview').addEventListener('click', () => {
-    document.getElementById('preview-panel').hidden = true;
-    document.getElementById('preview-content').replaceChildren();
-    document.getElementById('btn-preview').focus();
+  const previewPanel = document.getElementById('preview-panel');
+  const previewContent = document.getElementById('preview-content');
+  const previewSize = document.getElementById('btn-preview-size');
+  previewSize.addEventListener('click', () => {
+    const actualSize = previewSize.getAttribute('aria-pressed') !== 'true';
+    previewSize.setAttribute('aria-pressed', String(actualSize));
+    updatePreviewScale();
   });
+  previewPanel.addEventListener('close', () => previewContent.replaceChildren());
+  new ResizeObserver(updatePreviewScale).observe(previewContent);
+}
+
+function updatePreviewScale() {
+  const viewport = document.getElementById('preview-content');
+  const pages = viewport.querySelector('.docx-wrapper');
+  if (!pages || !pages.offsetWidth) return;
+  const style = getComputedStyle(viewport);
+  const width = viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const actualSize = document.getElementById('btn-preview-size').getAttribute('aria-pressed') === 'true';
+  pages.style.zoom = actualSize ? 1 : Math.min(1, width / pages.offsetWidth);
 }
 
 function loadSavedData() {
@@ -441,9 +456,20 @@ async function handleGenerate(previewName) {
 
   const previewButton = document.getElementById('btn-preview');
   const generateButton = document.getElementById('btn-generate');
+  const previewPanel = document.getElementById('preview-panel');
+  const previewContent = document.getElementById('preview-content');
+  const previewSize = document.getElementById('btn-preview-size');
+  if (previewName) {
+    const selection = document.getElementById('preview-document');
+    document.getElementById('preview-title').textContent = selection.selectedOptions[0].textContent;
+    previewContent.innerHTML = '<p class="preview-message" role="status">Формирование предпросмотра…</p>';
+    previewSize.disabled = true;
+    previewSize.setAttribute('aria-pressed', 'false');
+    previewPanel.showModal();
+  }
   previewButton.disabled = true;
   generateButton.disabled = true;
-  setStatus('generate-status', previewName ? 'Формирование предпросмотра...' : 'Формирование документов...', 'info');
+  setStatus('generate-status', previewName ? '' : 'Формирование документов...', 'info');
 
   try {
     if (previewName && !window.docx?.renderAsync) {
@@ -523,9 +549,12 @@ async function handleGenerate(previewName) {
         const content = document.createElement('div');
         const buffer = await zip.generateAsync({ type: 'arraybuffer' });
         await window.docx.renderAsync(buffer, content, null, { useBase64URL: true });
-        document.getElementById('preview-content').replaceChildren(content);
-        document.getElementById('preview-panel').hidden = false;
-        document.getElementById('btn-close-preview').focus();
+        if (previewPanel.open) {
+          previewContent.replaceChildren(content);
+          updatePreviewScale();
+          previewContent.scrollTo(0, 0);
+          previewSize.disabled = false;
+        }
       } else {
         const blob = await zip.generateAsync({ type: 'blob' });
         saveAs(blob, f.filename);
@@ -535,7 +564,11 @@ async function handleGenerate(previewName) {
     setStatus('generate-status', previewName ? '' : 'Все документы сформированы и скачаны.', 'success');
 
   } catch (e) {
-    setStatus('generate-status', 'Ошибка: ' + e.message, 'error');
+    if (previewName && previewPanel.open) {
+      previewContent.textContent = 'Ошибка: ' + e.message;
+    } else if (!previewName) {
+      setStatus('generate-status', 'Ошибка: ' + e.message, 'error');
+    }
     console.error(e);
   } finally {
     previewButton.disabled = false;
